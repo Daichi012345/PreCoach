@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { analyzeContent, transcribeAudio, uploadVideo } from './api'
+import {FaceLandmarker,FilesetResolver,} from '@mediapipe/tasks-vision'
 import './PracticePage.css'
 import './AnalysisLoadingPage.css'
 
@@ -11,8 +12,35 @@ function formatTime(seconds: number) {
   return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`
 }
 
+// 顔の向きを判定する
+function estimateFaceDirection(
+  landmarks: { x: number; y: number; z: number }[],
+) {
+  const nose = landmarks[1]
+  const leftSide = landmarks[234]
+  const rightSide = landmarks[454]
+
+  const faceWidth = rightSide.x - leftSide.x
+
+  if (Math.abs(faceWidth) < 0.0001) {
+    return '判定不能'
+  }
+
+  const faceCenterX = (leftSide.x + rightSide.x) / 2
+  const noseOffset = (nose.x - faceCenterX) / faceWidth
+
+  if (noseOffset < -0.2) {
+    return '右'
+  } else if (noseOffset > 0.2) {
+    return '左'
+  }
+
+  return '正面'
+}
+
 function PracticePage() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const [isFaceLandmarkerReady, setIsFaceLandmarkerReady] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
   const [cameraStatus, setCameraStatus] = useState<'checking' | 'connected' | 'denied'>('checking')
   const [recordingError, setRecordingError] = useState('')
@@ -22,6 +50,9 @@ function PracticePage() {
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const faceLandmarkerRef = useRef<FaceLandmarker | null>(null)
+const animationFrameRef = useRef<number | null>(null)
 
     // 音声録画用
     const recorderRef = useRef<MediaRecorder | null>(null)
@@ -37,6 +68,50 @@ function PracticePage() {
 
     // 解析の二重実行を防止
     const analysisStartedRef = useRef(false)
+    useEffect(() => {
+    let disposed = false
+
+    async function initializeFaceLandmarker() {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          '/wasm',
+        )
+
+        const faceLandmarker = await FaceLandmarker.createFromOptions(
+          vision,
+          {
+            baseOptions: {
+              modelAssetPath: '/models/face_landmarker.task',
+              delegate: 'GPU',
+            },
+            runningMode: 'VIDEO',
+            numFaces: 1,
+            outputFaceBlendshapes: true,
+          },
+        )
+
+        if (disposed) {
+          faceLandmarker.close()
+          return
+        }
+
+        faceLandmarkerRef.current = faceLandmarker
+          setIsFaceLandmarkerReady(true)
+        console.log('MediaPipe顔認識エンジンの初期化成功')
+      } catch (error) {
+        console.error('MediaPipe初期化エラー:', error)
+      }
+    }
+
+    void initializeFaceLandmarker()
+
+    return () => {
+      disposed = true
+
+      faceLandmarkerRef.current?.close()
+      faceLandmarkerRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
     let stream: MediaStream | undefined
@@ -178,6 +253,121 @@ function PracticePage() {
       stream?.getTracks().forEach((track) => track.stop())
     }
   }, [])
+
+  // リアルタイム顔検出・ランドマーク描画
+useEffect(() => {
+  if (!isFaceLandmarkerReady || cameraStatus !== 'connected') {
+    return
+  }
+
+  const video = videoRef.current
+  const canvas = canvasRef.current
+  const faceLandmarker = faceLandmarkerRef.current
+
+  if (!video || !canvas || !faceLandmarker) {
+    return
+  }
+
+  const context = canvas.getContext('2d')
+
+    if (!context) {
+      return
+    }
+
+    const ctx: CanvasRenderingContext2D = context
+
+  let animationId: number
+
+  function detectFace() {
+    if (
+      video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+      video.videoWidth > 0 &&
+      video.videoHeight > 0
+    ) {
+      // Canvasのサイズをカメラ映像に合わせる
+      if (
+        canvas.width !== video.videoWidth ||
+        canvas.height !== video.videoHeight
+      ) {
+        canvas.width = video.videoWidth
+        canvas.height = video.videoHeight
+      }
+
+      // 前のフレームの描画を消す
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+      // 顔を検出
+      const results = faceLandmarker.detectForVideo(
+        video,
+        performance.now(),
+      )
+
+      // 顔が検出された場合
+  if (results.faceLandmarks.length > 0) {
+    const landmarks = results.faceLandmarks[0]
+
+    // 顔の向きを判定
+    const direction = estimateFaceDirection(landmarks)
+
+    // ランドマークを描画
+    ctx.fillStyle = '#00ff00'
+
+    for (const landmark of landmarks) {
+      const x = landmark.x * canvas.width
+      const y = landmark.y * canvas.height
+
+      ctx.beginPath()
+      ctx.arc(x, y, 1.5, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // 顔の向きを表示（文字の反転を解除）
+      ctx.save()
+      ctx.translate(canvas.width, 0)
+      ctx.scale(-1, 1)
+
+      ctx.font = 'bold 24px sans-serif'
+      ctx.fillStyle = '#00ff00'
+      ctx.fillText(
+        `顔の向き：${direction}`,
+        canvas.width - 20 - ctx.measureText(`顔の向き：${direction}`).width,
+        35,
+      )
+
+ctx.restore()
+  } else {
+  // 顔が検出されなかった場合（文字の反転を解除）
+  const message = '顔を検出できません'
+
+  ctx.save()
+  ctx.translate(canvas.width, 0)
+  ctx.scale(-1, 1)
+
+  ctx.font = 'bold 24px sans-serif'
+  ctx.fillStyle = '#ff0000'
+  ctx.fillText(
+    message,
+    canvas.width - 20 - ctx.measureText(message).width,
+    35,
+  )
+
+  ctx.restore()
+}
+      }
+
+      animationId = requestAnimationFrame(detectFace)
+      animationFrameRef.current = animationId
+    }
+
+    animationId = requestAnimationFrame(detectFace)
+    animationFrameRef.current = animationId
+
+    return () => {
+      cancelAnimationFrame(animationId)
+      animationFrameRef.current = null
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+    }
+  }, [isFaceLandmarkerReady, cameraStatus])
 
   useEffect(() => {
     if (!isRecording) {
@@ -392,6 +582,7 @@ function checkRecordingComplete() {
 
           <section className="camera-card" aria-labelledby="camera-title">
             <h2 id="camera-title">カメラ映像エリア</h2>
+            <div className="practice-camera-container">
             <video
               ref={videoRef}
               className="practice-camera-preview"
@@ -400,6 +591,11 @@ function checkRecordingComplete() {
               playsInline
               aria-label="発表者のカメラ映像"
             />
+            <canvas
+              ref={canvasRef}
+              className="practice-face-canvas"
+            />
+          </div>
             <p>
               {cameraStatus === 'connected'
                 ? 'カメラ映像を表示中です。'

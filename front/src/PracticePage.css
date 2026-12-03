@@ -281,3 +281,30 @@
     min-height: 360px;
   }
 }
+
+/* カメラ映像とCanvasを重ねる */
+.practice-camera-container {
+  position: relative;
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+/* カメラ映像 */
+.practice-camera-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  transform: scaleX(-1);
+}
+
+/* 顔のランドマーク描画用Canvas */
+.practice-face-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transform: scaleX(-1);
+}
