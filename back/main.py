@@ -6,19 +6,21 @@ import secrets
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, create_engine, select
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, create_engine, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, selectinload, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from evaluation import parse_evaluation_response
 from rag import retrieve_guidance
 from transcription import transcribe_audio_file
+from video_analysis import analyze_video
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
@@ -60,6 +62,22 @@ class Practice(Base):
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True
     )
     user: Mapped[User] = relationship(back_populates="practices")
+    video_analysis: Mapped["PracticeVideoAnalysis | None"] = relationship(
+        back_populates="practice",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
+
+
+class PracticeVideoAnalysis(Base):
+    __tablename__ = "practice_video_analyses"
+
+    practice_id: Mapped[int] = mapped_column(
+        ForeignKey("practices.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON)
+    practice: Mapped[Practice] = relationship(back_populates="video_analysis")
 
 
 Base.metadata.create_all(engine)
@@ -129,11 +147,24 @@ class VoiceMetrics(BaseModel):
     repeated_phrase_count: int = Field(ge=0)
 
 
+class VideoMetrics(BaseModel):
+    analysis_time_seconds: float = Field(ge=0)
+    frame_count: int = Field(ge=0)
+    face_detected_count: int = Field(ge=0)
+    face_not_detected_count: int = Field(ge=0)
+    face_detection_rate_percent: float = Field(ge=0, le=100)
+    pose_detected_count: int = Field(ge=0)
+    pose_not_detected_count: int = Field(ge=0)
+    pose_detection_rate_percent: float = Field(ge=0, le=100)
+    direction_percentages: dict[str, float]
+
+
 class PresentationRequest(BaseModel):
     transcript: str
     title: str = Field(default="練習", max_length=200)
     duration_seconds: int = Field(default=0, ge=0)
     voice_metrics: VoiceMetrics | None = None
+    video_metrics: VideoMetrics | None = None
 
 
 class TranscriptionSegment(BaseModel):
@@ -259,6 +290,7 @@ def list_practices(user: User = Depends(current_user)):
         practices = db.scalars(
             select(Practice)
             .where(Practice.user_id == user.id)
+            .options(selectinload(Practice.video_analysis))
             .order_by(Practice.created_at.desc())
         ).all()
         return [
@@ -269,6 +301,11 @@ def list_practices(user: User = Depends(current_user)):
                 "duration": practice.duration_seconds,
                 "score": practice.score,
                 "feedback": practice.feedback,
+                "video_metrics": (
+                    practice.video_analysis.metrics
+                    if practice.video_analysis is not None
+                    else None
+                ),
             }
             for practice in practices
         ]
@@ -342,18 +379,26 @@ async def upload_video(
             temporary_file.write(content)
             temporary_path = temporary_file.name
 
-        logger.info(
-            "Video received: size=%s bytes, user_id=%s",
-            len(content),
-            user.id,
-        )
+        video_metrics = await run_in_threadpool(analyze_video, temporary_path)
 
         return {
-            "message": "動画を正常に受信しました",
+            "message": "動画を分析しました",
             "filename": video.filename,
             "content_type": content_type,
             "size": len(content),
+            "video_metrics": video_metrics,
         }
+    except FileNotFoundError as exc:
+        logger.error("Video analysis model assets are missing: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="動画分析モデルを読み込めませんでした",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="動画を解析できません。動画ファイルを確認してください",
+        ) from exc
 
     finally:
         if temporary_path is not None:
@@ -378,6 +423,18 @@ async def analyze_content(
 - 推定沈黙割合：{metrics.estimated_silence_ratio_percent}%、1秒以上の間：{metrics.long_pause_count}回
 - フィラー候補：{metrics.filler_count}回（{metrics.filler_per_minute}回/分）
 - 繰り返し表現候補：{metrics.repeated_phrase_count}箇所
+"""
+    video_metrics_prompt = ""
+    if data.video_metrics is not None:
+        metrics = data.video_metrics
+        directions = "、".join(
+            f"{direction}{percentage}%"
+            for direction, percentage in metrics.direction_percentages.items()
+        )
+        video_metrics_prompt = f"""動画指標（自動推定値。発表内容の総合スコアには含めず、助言の参考にしてください）：
+- 顔検出率：{metrics.face_detection_rate_percent}%
+- 姿勢ランドマーク検出率：{metrics.pose_detection_rate_percent}%
+- 顔の向き（顔を検出したフレーム内）：{directions}
 """
     try:
         guidance = await run_in_threadpool(
@@ -408,17 +465,20 @@ async def analyze_content(
 - 内容が聞き手に合わせて整理され、話の流れが分かりやすい
 - 最後に要点や次の行動が簡潔にまとめられている
 発表内容にない情報は推測せず、文字起こしから確認できる内容だけを評価してください。
+音声・動画の自動推定指標は総合スコアに含めず、改善アドバイスの参考情報としてのみ扱ってください。
 返答は必ずJSONオブジェクト1つにし、次の形式にしてください。
 {{"score": 0から100までの整数, "feedback": "日本語の評価文"}}
 feedbackは次の見出しを含めて150文字以内にしてください。
 【良かった点】
 1文で回答
 【改善点】
-1文で回答。音声指標がある場合は、指標に基づく改善点を含める
+1文で回答。音声・動画指標がある場合は、指標に基づく改善点を含める
 【次回のアドバイス】
 1文で回答。全体で150文字以内にしてください。
 音声指標は自動推定値であり、厳密な無音・言いよどみ判定ではありません。指標が示していない抑揚や声量は評価しないでください。
+動画の姿勢ランドマーク検出率は姿勢の良し悪しを示しません。検出率と顔の向き以外は推測しないでください。
 {metrics_prompt}
+{video_metrics_prompt}
 発表内容：
 {data.transcript}"""
     try:
@@ -463,6 +523,11 @@ feedbackは次の見出しを含めて150文字以内にしてください。
             duration_seconds=data.duration_seconds,
             score=evaluation.score,
             feedback=evaluation.feedback,
+            video_analysis=(
+                PracticeVideoAnalysis(metrics=data.video_metrics.model_dump())
+                if data.video_metrics is not None
+                else None
+            ),
         )
         db.add(practice)
         db.commit()
@@ -473,4 +538,9 @@ feedbackは次の見出しを含めて150文字以内にしてください。
             "transcript": data.transcript,
             "score": evaluation.score,
             "feedback": evaluation.feedback,
+            "video_metrics": (
+                data.video_metrics.model_dump()
+                if data.video_metrics is not None
+                else None
+            ),
         }
