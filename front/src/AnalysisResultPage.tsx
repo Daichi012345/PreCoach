@@ -5,6 +5,7 @@ import './AnalysisResultPage.css'
 type AnalysisResult = {
   transcript: string
   voiceMetrics: VoiceMetrics
+  score?: number
   feedback: string
   model: string
   practiceId: number
@@ -42,6 +43,12 @@ function AnalysisResultPage() {
 
         <section className="analysis-content" aria-labelledby="analysis-title">
           <h1 id="analysis-title">分析結果</h1>
+          {typeof result?.score === 'number' && (
+            <section className="analysis-card" aria-label="総合スコア">
+              <h2>総合スコア</h2>
+              <p>{result.score}点 / 100点</p>
+            </section>
+          )}
 
           {result?.voiceMetrics && (
             <section className="analysis-card analysis-voice-metrics" aria-labelledby="voice-metrics-title">

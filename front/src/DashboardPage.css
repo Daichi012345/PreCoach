@@ -672,39 +672,24 @@
 .gridline-three { top: 112px; }
 .gridline-four { top: 158px; }
 
-.dashboard-chart-area {
+.dashboard-chart .score-trend-chart {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 92px;
-  background: linear-gradient(180deg, rgb(59 130 246 / 24%), rgb(59 130 246 / 2%));
-  clip-path: polygon(0 74%, 15% 52%, 29% 62%, 44% 78%, 61% 30%, 76% 12%, 88% 27%, 100% 15%, 100% 100%, 0 100%);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  color: #3b82f6;
 }
 
-.dashboard-chart-line {
+.dashboard-chart-empty {
   position: absolute;
-  right: 0;
-  bottom: 68px;
-  left: 0;
-  height: 2px;
-  background: #3b82f6;
-  clip-path: polygon(0 70%, 15% 38%, 29% 53%, 44% 78%, 61% 22%, 76% 0, 88% 17%, 100% 5%, 100% 25%, 88% 37%, 76% 20%, 61% 42%, 44% 96%, 29% 68%, 15% 53%, 0 84%);
+  inset: 50% 12px auto;
+  margin: 0;
+  color: #94a3b8;
+  font-size: 12px;
+  text-align: center;
+  transform: translateY(-50%);
 }
-
-.chart-point {
-  position: absolute;
-  top: -2px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #3b82f6;
-}
-
-.point-one { left: 15%; }
-.point-two { left: 44%; }
-.point-three { left: 76%; }
-.point-four { right: 0; }
 
 .dashboard-chart-labels {
   display: flex;
