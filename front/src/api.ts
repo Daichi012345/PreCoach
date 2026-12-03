@@ -158,7 +158,13 @@ export async function analyzeContent(data: {
   duration_seconds?: number
   voice_metrics?: VoiceMetrics
 }) {
-  return request<{ id: number; model: string; transcript: string; feedback: string }>('/api/analyze-content', {
+  return request<{
+    id: number
+    model: string
+    transcript: string
+    score: number
+    feedback: string
+  }>('/api/analyze-content', {
     method: 'POST',
     body: JSON.stringify(data),
   })

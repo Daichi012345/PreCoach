@@ -4,7 +4,8 @@ import {FaceLandmarker,FilesetResolver,} from '@mediapipe/tasks-vision'
 import './PracticePage.css'
 import './AnalysisLoadingPage.css'
 
-const TARGET_SECONDS = 5 * 60
+const practiceSettingsStorageKey = 'precoach-practice-settings'
+const allowedTargetMinutes = [3, 5, 10, 15, 20]
 
 function formatTime(seconds: number) {
   const minutes = Math.floor(seconds / 60)
@@ -39,6 +40,18 @@ function estimateFaceDirection(
 }
 
 function PracticePage() {
+  const [presentationTitle] = useState(
+    () =>
+      window.localStorage.getItem(`${practiceSettingsStorageKey}-title`)?.trim() ||
+      '卒業制作 中間発表',
+  )
+  const [targetMinutes] = useState(() => {
+    const savedMinutes = Number(
+      window.localStorage.getItem(`${practiceSettingsStorageKey}-minutes`),
+    )
+    return allowedTargetMinutes.includes(savedMinutes) ? savedMinutes : 5
+  })
+  const targetSeconds = targetMinutes * 60
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [isFaceLandmarkerReady, setIsFaceLandmarkerReady] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
@@ -376,21 +389,21 @@ ctx.restore()
 
     const timer = window.setInterval(() => {
       setElapsedSeconds((current) => {
-        if (current + 1 >= TARGET_SECONDS) {
+        if (current + 1 >= targetSeconds) {
           const recorder = recorderRef.current
           if (recorder?.state === 'recording') {
             recorder.stop()
           } else {
             setIsRecording(false)
           }
-          return TARGET_SECONDS
+          return targetSeconds
         }
         return current + 1
       })
     }, 1000)
 
     return () => window.clearInterval(timer)
-  }, [isRecording])
+  }, [isRecording, targetSeconds])
 
     // 録画停止処理
     function stopRecording() {
@@ -486,6 +499,7 @@ function checkRecordingComplete() {
       setIsAnalyzing(true)
       const analysis = await analyzeContent({
         transcript: result.transcript,
+        title: presentationTitle,
         duration_seconds: Math.round(result.duration_seconds),
         voice_metrics: result.voice_metrics,
       })
@@ -494,6 +508,7 @@ function checkRecordingComplete() {
         JSON.stringify({
           transcript: result.transcript,
           voiceMetrics: result.voice_metrics,
+          score: analysis.score,
           feedback: analysis.feedback,
           model: analysis.model,
           practiceId: analysis.id,
@@ -567,15 +582,16 @@ function checkRecordingComplete() {
 
         <section className="practice-content" aria-labelledby="practice-title">
           <h1 id="practice-title">発表・録画</h1>
+          <p>{presentationTitle}</p>
 
           <div className="recording-status">
             <div className="recording-status-main">
               <span className={`recording-dot${isRecording ? '' : ' is-stopped'}`} aria-hidden="true" />
               <strong>{isRecording ? '録画中' : '録画停止'}</strong>
-              <strong>{formatTime(elapsedSeconds)} / 05:00</strong>
+              <strong>{formatTime(elapsedSeconds)} / {formatTime(targetSeconds)}</strong>
             </div>
             <div className="recording-status-actions">
-              <span>目標 05:00</span>
+              <span>目標 {formatTime(targetSeconds)}</span>
               <a href="/practice-settings">設定を確認する</a>
             </div>
           </div>
