@@ -159,6 +159,13 @@ function GrowthRecordPage() {
                       <strong>{practice.score === null ? '未採点' : `${practice.score}点`}</strong>
                     </div>
                     <p>{practice.feedback || '評価コメントはありません。'}</p>
+                    {practice.video_metrics && (
+                      <p>
+                        動画指標：顔検出率 {practice.video_metrics.face_detection_rate_percent}% ・
+                        正面向き率 {practice.video_metrics.direction_percentages['正面'] ?? 0}% ・
+                        姿勢ランドマーク検出率 {practice.video_metrics.pose_detection_rate_percent}%
+                      </p>
+                    )}
                   </article>
                 ))}
               </div>

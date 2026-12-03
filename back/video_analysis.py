@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from pathlib import Path
 from collections import Counter
+from math import ceil, isfinite
 from time import perf_counter
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
@@ -153,315 +154,105 @@ def estimate_face_angles(face_landmarks, image_width, image_height):
     }
 
 
-def analyze_video(video_path: str) -> dict:
-
-    # モデルファイルの存在を確認
+def analyze_video(video_path: str) -> dict[str, int | float | dict[str, float]]:
     if not FACE_MODEL.exists():
-        print(f"顔検出モデルが見つかりません: {FACE_MODEL}")
-        return
-
+        raise FileNotFoundError(f"顔検出モデルが見つかりません: {FACE_MODEL}")
     if not POSE_MODEL.exists():
-        print(f"姿勢検出モデルが見つかりません: {POSE_MODEL}")
-        return
+        raise FileNotFoundError(f"姿勢検出モデルが見つかりません: {POSE_MODEL}")
 
-    # 顔検出モデル
     face_options = vision.FaceLandmarkerOptions(
-        base_options=python.BaseOptions(
-            model_asset_path=str(FACE_MODEL)
-        ),
+        base_options=python.BaseOptions(model_asset_path=str(FACE_MODEL)),
         running_mode=vision.RunningMode.VIDEO,
         num_faces=1,
-        output_face_blendshapes=True
     )
-
-    # 姿勢検出モデル
     pose_options = vision.PoseLandmarkerOptions(
-        base_options=python.BaseOptions(
-            model_asset_path=str(POSE_MODEL)
-        ),
+        base_options=python.BaseOptions(model_asset_path=str(POSE_MODEL)),
         running_mode=vision.RunningMode.VIDEO,
         num_poses=1
     )
 
-    with (
-        vision.FaceLandmarker.create_from_options(face_options)
-        as face_detector,
-        vision.PoseLandmarker.create_from_options(pose_options)
-        as pose_detector
-    ):
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        cap.release()
+        raise ValueError("動画ファイルを開けませんでした。")
 
-                # 動画ファイルを読み込む
-        cap = cv2.VideoCapture(str(video_path))
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    if not isfinite(fps) or fps <= 0:
+        fps = 30.0
+    total_frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    sample_interval = max(
+        1,
+        round(fps),
+        ceil(total_frames / 600) if isfinite(total_frames) and total_frames > 0 else 1,
+    )
 
-        if not cap.isOpened():
-            raise ValueError("動画ファイルを開けませんでした。")
+    direction_counts: Counter[str] = Counter()
+    face_not_detected_count = 0
+    pose_detected_count = 0
+    frame_count = 0
+    frame_index = 0
+    start_time = perf_counter()
 
-        direction_counts = Counter()
-        not_detected_count = 0
+    try:
+        with (
+            vision.FaceLandmarker.create_from_options(face_options) as face_detector,
+            vision.PoseLandmarker.create_from_options(pose_options) as pose_detector,
+        ):
+            while True:
+                success, frame = cap.read()
+                if not success:
+                    break
 
-        frame_count = 0
-        start_time = perf_counter()
+                current_frame_index = frame_index
+                frame_index += 1
+                if current_frame_index % sample_interval != 0:
+                    continue
 
-        # 表情特徴量を画面に表示する対象
-        blendshape_labels = {
-            "jawOpen": "口の開き",
-            "mouthSmileLeft": "左口角の笑顔度",
-            "mouthSmileRight": "右口角の笑顔度",
-            "eyeBlinkLeft": "左目の閉じ具合",
-            "eyeBlinkRight": "右目の閉じ具合",
-            "browInnerUp": "眉の上がり具合",
-        }
-
-        target_blendshapes = {
-            "jawOpen",
-            "mouthSmileLeft",
-            "mouthSmileRight",
-            "eyeBlinkLeft",
-            "eyeBlinkRight",
-            "browInnerUp"
-        }
-
-        print("カメラを起動しました。")
-        print("顔の向き・角度・表情を分析中です。")
-
-    
-        while True:
-
-            success, frame = cap.read()
-
-            if not success:
-                print("カメラ映像を取得できませんでした。")
-                break
-
-            TEXT_ITEMS.clear()
-            height, width = frame.shape[:2]
-
-            # BGRからRGBへ変換
-            rgb_frame = cv2.cvtColor(
-                frame,
-                cv2.COLOR_BGR2RGB
-            )
-
-            mp_image = mp.Image(
-                image_format=mp.ImageFormat.SRGB,
-                data=rgb_frame
-            )
-
-            # VIDEOモード用タイムスタンプ
-            timestamp_ms = int(
-                perf_counter() * 1000
-            )
-
-            # 顔を検出
-            face_result = face_detector.detect_for_video(
-                mp_image,
-                timestamp_ms
-            )
-
-            # 姿勢を検出
-            pose_result = pose_detector.detect_for_video(
-                mp_image,
-                timestamp_ms
-            )
-
-            # =========================
-            # 顔の分析
-            # =========================
-            if face_result.face_landmarks:
-
-                face_landmarks = face_result.face_landmarks[0]
-
-                # 顔の特徴点を描画
-                for point in face_landmarks:
-                    x = int(point.x * width)
-                    y = int(point.y * height)
-
-                    cv2.circle(
-                        frame,
-                        (x, y),
-                        1,
-                        (0, 255, 0),
-                        -1
-                    )
-
-                # 顔の向き
-                direction = estimate_face_direction(
-                    face_landmarks
+                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                mp_image = mp.Image(
+                    image_format=mp.ImageFormat.SRGB,
+                    data=rgb_frame,
                 )
+                timestamp_ms = int(current_frame_index / fps * 1000)
+                face_result = face_detector.detect_for_video(mp_image, timestamp_ms)
+                pose_result = pose_detector.detect_for_video(mp_image, timestamp_ms)
 
-                direction_counts[direction] += 1
+                if face_result.face_landmarks:
+                    direction = estimate_face_direction(face_result.face_landmarks[0])
+                    direction_counts[direction] += 1
+                else:
+                    face_not_detected_count += 1
 
-                queue_text(
-                    frame,
-                    f"顔の向き：{direction}",
-                    (20, 35),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.7,
-                    (0, 255, 0),
-                    2
-                )
-
-                # 顔の角度
-                angles = estimate_face_angles(
-                    face_landmarks,
-                    width,
-                    height
-                )
-
-                if angles is not None:
-
-                    queue_text(
-                        frame,
-                        f"左右の向き（Yaw）：{angles['yaw']:.1f}°",
-                        (20, 70),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        (0, 255, 255),
-                        2
-                    )
-
-                    queue_text(
-                        frame,
-                        f"上下の向き（Pitch）：{angles['pitch']:.1f}°",
-                        (20, 95),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        (0, 255, 255),
-                        2
-                    )
-
-                    queue_text(
-                        frame,
-                        f"傾き（Roll）：{angles['roll']:.1f}°",
-                        (20, 120),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        (0, 255, 255),
-                        2
-                    )
-
-                # 表情特徴量
-                if face_result.face_blendshapes:
-
-                    blendshapes = face_result.face_blendshapes[0]
-
-                    values = {
-                        category.category_name: category.score
-                        for category in blendshapes
-                    }
-
-                    y_position = 150
-
-                    for name in sorted(target_blendshapes):
-
-                        if name not in values:
-                            continue
-
-                        score = values[name]
-
-                        queue_text(
-                            frame,
-                            f"{blendshape_labels.get(name, name)}：{score:.2f}",
-                            (20, y_position),
-                            cv2.FONT_HERSHEY_SIMPLEX,
-                            0.45,
-                            (255, 255, 0),
-                            1
-                        )
-
-                        y_position += 22
-
-            else:
-
-                not_detected_count += 1
-
-                queue_text(
-                    frame,
-                    "顔を検出できません",
-                    (20, 35),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.7,
-                    (0, 0, 255),
-                    2
-                )
-
-            # =========================
-            # 姿勢の検出結果
-            # =========================
-            if pose_result.pose_landmarks:
-
-                pose_landmarks = pose_result.pose_landmarks[0]
-
-                # 肩・肘・手首・腰
-                for index in [11, 12, 13, 14, 15, 16, 23, 24]:
-
-                    point = pose_landmarks[index]
-
-                    x = int(point.x * width)
-                    y = int(point.y * height)
-
-                    cv2.circle(
-                        frame,
-                        (x, y),
-                        5,
-                        (255, 0, 0),
-                        -1
-                    )
-
-                queue_text(
-                    frame,
-                    "姿勢を検出中",
-                    (20, height - 20),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    (255, 0, 0),
-                    2
-                )
-
-            # 処理したフレーム数を加算
-            frame_count += 1
-
-
-                # =========================
-        # 終了処理
-        # =========================
-        elapsed_time = perf_counter() - start_time
-
-        # 動画ファイルを解放
+                if pose_result.pose_landmarks:
+                    pose_detected_count += 1
+                frame_count += 1
+    finally:
         cap.release()
 
-        # =========================
-        # 分析結果の集計
-        # =========================
+    if frame_count == 0:
+        raise ValueError("動画から解析可能なフレームを取得できませんでした。")
 
-        # 顔が検出されたフレーム数
-        detected_count = sum(direction_counts.values())
+    face_detected_count = sum(direction_counts.values())
+    direction_percentages = {
+        direction: round(
+            direction_counts[direction] * 100 / face_detected_count
+            if face_detected_count
+            else 0.0,
+            1,
+        )
+        for direction in ["正面", "左", "右", "判定不能"]
+    }
 
-        # 顔の向きの割合
-        direction_percentages = {}
-
-        for direction in ["正面", "左", "右", "判定不能"]:
-
-            count = direction_counts[direction]
-
-            if detected_count > 0:
-                percentage = count / detected_count * 100
-            else:
-                percentage = 0.0
-
-            direction_percentages[direction] = round(
-                percentage, 1
-            )
-
-        # 分析結果を辞書形式で返す
-        result = {
-            "analysis_time_seconds": round(elapsed_time, 2),
-            "frame_count": frame_count,
-            "face_detected_count": detected_count,
-            "face_not_detected_count": not_detected_count,
-            "direction_percentages": direction_percentages
-        }
-
-        return result
+    return {
+        "analysis_time_seconds": round(perf_counter() - start_time, 2),
+        "frame_count": frame_count,
+        "face_detected_count": face_detected_count,
+        "face_not_detected_count": face_not_detected_count,
+        "face_detection_rate_percent": round(face_detected_count * 100 / frame_count, 1),
+        "pose_detected_count": pose_detected_count,
+        "pose_not_detected_count": frame_count - pose_detected_count,
+        "pose_detection_rate_percent": round(pose_detected_count * 100 / frame_count, 1),
+        "direction_percentages": direction_percentages,
+    }
 
 

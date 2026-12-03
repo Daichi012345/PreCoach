@@ -16,6 +16,19 @@ export type Practice = {
   duration: number
   score: number | null
   feedback: string | null
+  video_metrics: VideoMetrics | null
+}
+
+export type VideoMetrics = {
+  analysis_time_seconds: number
+  frame_count: number
+  face_detected_count: number
+  face_not_detected_count: number
+  face_detection_rate_percent: number
+  pose_detected_count: number
+  pose_not_detected_count: number
+  pose_detection_rate_percent: number
+  direction_percentages: Record<string, number>
 }
 
 export type VoiceMetrics = {
@@ -157,6 +170,7 @@ export async function analyzeContent(data: {
   title?: string
   duration_seconds?: number
   voice_metrics?: VoiceMetrics
+  video_metrics?: VideoMetrics
 }) {
   return request<{
     id: number
@@ -164,6 +178,7 @@ export async function analyzeContent(data: {
     transcript: string
     score: number
     feedback: string
+    video_metrics: VideoMetrics | null
   }>('/api/analyze-content', {
     method: 'POST',
     body: JSON.stringify(data),
@@ -215,5 +230,6 @@ export async function uploadVideo(video: Blob) {
     filename: string
     content_type: string
     size: number
+    video_metrics: VideoMetrics
   }
 }
