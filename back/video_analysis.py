@@ -200,6 +200,17 @@ def analyze_video(video_path: str) -> dict:
         not_detected_count = 0
 
         frame_count = 0
+
+        # 顔の角度を集計するリスト
+        yaw_values = []
+        pitch_values = []
+        roll_values = []
+
+        yaw_valid_count = 0
+        pitch_valid_count = 0
+        roll_valid_count = 0ik
+        angle_valid_count = 0
+
         start_time = perf_counter()
 
         # 表情特徴量を画面に表示する対象
@@ -307,6 +318,26 @@ def analyze_video(video_path: str) -> dict:
                     width,
                     height
                 )
+
+                if angles is not None:
+
+                if -90 <= angles["yaw"] <= 90:
+                    yaw_values.append(angles["yaw"])
+                    yaw_valid_count += 1
+
+                if -90 <= angles["pitch"] <= 90:
+                    pitch_values.append(angles["pitch"])
+                    pitch_valid_count += 1
+
+                if -90 <= angles["roll"] <= 90:
+                    roll_values.append(angles["roll"])
+                    roll_valid_count += 1
+
+                if all(
+                    -90 <= angles[key] <= 90
+                    for key in ("yaw", "pitch", "roll")
+                ):
+                    angle_valid_count += 1
 
                 if angles is not None:
 
@@ -437,6 +468,28 @@ def analyze_video(video_path: str) -> dict:
         # 顔が検出されたフレーム数
         detected_count = sum(direction_counts.values())
 
+        # 顔の角度を集計
+        angle_statistics = {}
+
+        if yaw_values:
+            angle_statistics = {
+                "yaw": {
+                    "average": round(float(np.mean(yaw_values)), 2),
+                    "max": round(float(np.max(yaw_values)), 2),
+                    "min": round(float(np.min(yaw_values)), 2)
+                },
+                "pitch": {
+                    "average": round(float(np.mean(pitch_values)), 2),
+                    "max": round(float(np.max(pitch_values)), 2),
+                    "min": round(float(np.min(pitch_values)), 2)
+                },
+                "roll": {
+                    "average": round(float(np.mean(roll_values)), 2),
+                    "max": round(float(np.max(roll_values)), 2),
+                    "min": round(float(np.min(roll_values)), 2)
+                }
+            }
+
         # 顔の向きの割合
         direction_percentages = {}
 
@@ -459,9 +512,19 @@ def analyze_video(video_path: str) -> dict:
             "frame_count": frame_count,
             "face_detected_count": detected_count,
             "face_not_detected_count": not_detected_count,
-            "direction_percentages": direction_percentages
+            "direction_percentages": direction_percentages,
+            "angle_statistics": angle_statistics,
+            "angle_valid_count": angle_valid_count
         }
 
         return result
+
+if __name__ == "__main__":
+    video_path = BASE_DIR / "test.mp4"
+
+    result = analyze_video(str(video_path))
+
+    print("\n===== 動画分析結果 =====")
+    print(result)
 
 
