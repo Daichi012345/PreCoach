@@ -1,16 +1,26 @@
 import { useEffect, useState } from 'react'
 import './DashboardPage.css'
 import { clearToken, getCurrentUser, getPractices, type Practice, type User } from './api'
+import ScoreTrend from './ScoreTrend'
 
 function DashboardPage() {
   const [user, setUser] = useState<User | null>(null)
   const [practices, setPractices] = useState<Practice[]>([])
+  const [dateRange, setDateRange] = useState<{ monthStart: number; thirtyDaysAgo: number } | null>(null)
 
   useEffect(() => {
     Promise.all([getCurrentUser(), getPractices()])
       .then(([currentUser, userPractices]) => {
         setUser(currentUser)
         setPractices(userPractices)
+        const now = new Date()
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+        const thirtyDaysAgo = new Date(now)
+        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
+        setDateRange({
+          monthStart: monthStart.getTime(),
+          thirtyDaysAgo: thirtyDaysAgo.getTime(),
+        })
       })
       .catch(() => {
         clearToken()
@@ -19,14 +29,42 @@ function DashboardPage() {
   }, [])
 
   const latestPractices = practices.slice(0, 3)
-  const scoredPractices = practices.filter((practice) => practice.score !== null)
+  const thisMonthPractices = practices.filter(
+    (practice) => dateRange !== null && Date.parse(practice.date) >= dateRange.monthStart,
+  )
+  const scoredPractices = practices.filter(
+    (practice): practice is Practice & { score: number } => practice.score !== null,
+  )
+  const thisMonthScoredPractices = scoredPractices.filter(
+    (practice) => dateRange !== null && Date.parse(practice.date) >= dateRange.monthStart,
+  )
+  const latestScoredPractice = scoredPractices[0]
   const averageScore =
-    scoredPractices.length === 0
+    thisMonthScoredPractices.length === 0
       ? null
       : Math.round(
-          scoredPractices.reduce((total, practice) => total + (practice.score || 0), 0) /
-            scoredPractices.length,
+          thisMonthScoredPractices.reduce((total, practice) => total + practice.score, 0) /
+            thisMonthScoredPractices.length,
         )
+  const scoreChange =
+    scoredPractices.length < 2
+      ? null
+      : scoredPractices[0].score - scoredPractices[scoredPractices.length - 1].score
+  const trendPractices = scoredPractices
+    .filter(
+      (practice) =>
+        dateRange !== null && Date.parse(practice.date) >= dateRange.thirtyDaysAgo,
+    )
+    .slice(0, 8)
+    .reverse()
+  const trendLabelIndexes =
+    trendPractices.length === 0
+      ? []
+      : [...new Set([
+          0,
+          Math.floor((trendPractices.length - 1) / 2),
+          trendPractices.length - 1,
+        ])]
 
   function handleLogout() {
     clearToken()
@@ -79,23 +117,25 @@ function DashboardPage() {
           <section className="dashboard-stats" aria-label="練習サマリー">
             <article className="dashboard-stat-card">
               <span>練習回数</span>
-              <strong>{practices.length}回</strong>
+              <strong>{thisMonthPractices.length}回</strong>
               <small>今月の合計</small>
             </article>
             <article className="dashboard-stat-card">
               <span>最新スコア</span>
-              <strong>{practices[0]?.score === null || practices[0]?.score === undefined ? '-' : `${practices[0].score}点`}</strong>
-              <small className="positive">保存済みの最新スコア</small>
+              <strong>{latestScoredPractice ? `${latestScoredPractice.score}点` : '-'}</strong>
+              <small>最新の採点済み練習</small>
             </article>
             <article className="dashboard-stat-card">
               <span>平均スコア</span>
               <strong>{averageScore === null ? '-' : `${averageScore}点`}</strong>
-              <small>直近1か月</small>
+              <small>今月の採点平均</small>
             </article>
             <article className="dashboard-stat-card">
-              <span>改善達成率</span>
-              <strong>67%</strong>
-              <small>2 / 3項目達成</small>
+              <span>初回からの変化</span>
+              <strong>
+                {scoreChange === null ? '-' : `${scoreChange > 0 ? '+' : ''}${scoreChange}点`}
+              </strong>
+              <small>採点済み練習が2回以上で表示</small>
             </article>
           </section>
 
@@ -103,26 +143,28 @@ function DashboardPage() {
             <section className="dashboard-panel overview-panel" aria-labelledby="overview-title">
               <div className="dashboard-panel-heading">
                 <h2 id="overview-title">総合スコアの推移</h2>
-                <span>直近1か月</span>
+                <span>直近30日</span>
               </div>
               <div className="dashboard-chart" aria-label="総合スコアの推移グラフ">
                 <div className="dashboard-gridline gridline-one" />
                 <div className="dashboard-gridline gridline-two" />
                 <div className="dashboard-gridline gridline-three" />
                 <div className="dashboard-gridline gridline-four" />
-                <div className="dashboard-chart-area" />
-                <div className="dashboard-chart-line">
-                  <i className="chart-point point-one" />
-                  <i className="chart-point point-two" />
-                  <i className="chart-point point-three" />
-                  <i className="chart-point point-four" />
-                </div>
+                <ScoreTrend practices={trendPractices} />
+                {trendPractices.length === 0 && (
+                  <p className="dashboard-chart-empty">採点済みの練習はまだありません。</p>
+                )}
               </div>
               <div className="dashboard-chart-labels">
-                <span>10/03</span>
-                <span>10/06</span>
-                <span>10/08</span>
-                <strong>78点</strong>
+                {trendLabelIndexes.map((index) => (
+                  <span key={trendPractices[index].id}>
+                    {new Date(trendPractices[index].date).toLocaleDateString('ja-JP', {
+                      month: 'numeric',
+                      day: 'numeric',
+                    })}
+                  </span>
+                ))}
+                {latestScoredPractice && <strong>最新 {latestScoredPractice.score}点</strong>}
               </div>
             </section>
 

@@ -82,7 +82,6 @@
 }
 
 .growth-card p,
-.detail-values,
 .chart-legend,
 .score-dates {
   color: #66758a;
@@ -145,28 +144,23 @@
   background: #dfe4ea;
 }
 
-.score-trend {
+.score-chart .score-trend-chart {
   position: absolute;
-  top: 62px;
-  right: 18%;
-  left: 17%;
-  height: 1px;
-  background: #2d6be8;
-  transform: rotate(-6deg);
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  color: #2d6be8;
 }
 
-.score-point {
+.score-chart-empty {
   position: absolute;
-  top: -3px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #2d6be8;
+  inset: 50% 12px auto;
+  margin: 0;
+  color: #66758a;
+  text-align: center;
+  transform: translateY(-50%);
 }
-
-.score-point-one { left: 0; }
-.score-point-two { left: 50%; }
-.score-point-three { right: 0; }
 
 .chart-legend {
   margin: 7px 0 0;
@@ -180,15 +174,40 @@
   font-size: 8px;
 }
 
-.detail-values {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px 18px;
-  margin-top: 5px;
+.practice-history-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
 }
 
-.history-card p + p {
-  margin-top: 4px;
+.practice-history-entry {
+  padding: 10px 0;
+  border-bottom: 1px solid #e1e7ee;
+}
+
+.practice-history-entry:last-child {
+  border-bottom: 0;
+}
+
+.practice-history-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.practice-history-heading h3 {
+  margin: 0;
+  font-size: 11px;
+}
+
+.practice-history-heading time {
+  color: #66758a;
+  font-size: 9px;
+}
+
+.practice-history-entry > p {
+  white-space: pre-wrap;
 }
 
 .next-goal-card {
@@ -212,10 +231,6 @@
   .growth-record-page {
     min-height: calc(100svh - 46px);
     padding: 20px;
-  }
-
-  .detail-values {
-    grid-template-columns: 1fr;
   }
 
   .score-dates {

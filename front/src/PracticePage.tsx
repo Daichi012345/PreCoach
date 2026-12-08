@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { analyzeContent, transcribeAudio, uploadVideo } from './api'
+import { analyzeContent, transcribeAudio, uploadVideo, type VideoMetrics } from './api'
 import {FaceLandmarker,FilesetResolver,} from '@mediapipe/tasks-vision'
 import './PracticePage.css'
 import './AnalysisLoadingPage.css'
 
-const TARGET_SECONDS = 5 * 60
+const practiceSettingsStorageKey = 'precoach-practice-settings'
+const allowedTargetMinutes = [3, 5, 10, 15, 20]
 
 function formatTime(seconds: number) {
   const minutes = Math.floor(seconds / 60)
@@ -39,12 +40,27 @@ function estimateFaceDirection(
 }
 
 function PracticePage() {
+  const [presentationTitle] = useState(
+    () =>
+      window.localStorage.getItem(`${practiceSettingsStorageKey}-title`)?.trim() ||
+      '卒業制作 中間発表',
+  )
+  const [targetMinutes] = useState(() => {
+    const savedMinutes = Number(
+      window.localStorage.getItem(`${practiceSettingsStorageKey}-minutes`),
+    )
+    return allowedTargetMinutes.includes(savedMinutes) ? savedMinutes : 5
+  })
+  const targetSeconds = targetMinutes * 60
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [isFaceLandmarkerReady, setIsFaceLandmarkerReady] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
   const [cameraStatus, setCameraStatus] = useState<'checking' | 'connected' | 'denied'>('checking')
   const [recordingError, setRecordingError] = useState('')
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null)
+  const [isVideoAnalyzing, setIsVideoAnalyzing] = useState(false)
+  const [videoAnalysisError, setVideoAnalysisError] = useState('')
+  const [videoMetrics, setVideoMetrics] = useState<VideoMetrics | null>(null)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [transcriptionError, setTranscriptionError] = useState('')
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -376,21 +392,21 @@ ctx.restore()
 
     const timer = window.setInterval(() => {
       setElapsedSeconds((current) => {
-        if (current + 1 >= TARGET_SECONDS) {
+        if (current + 1 >= targetSeconds) {
           const recorder = recorderRef.current
           if (recorder?.state === 'recording') {
             recorder.stop()
           } else {
             setIsRecording(false)
           }
-          return TARGET_SECONDS
+          return targetSeconds
         }
         return current + 1
       })
     }, 1000)
 
     return () => window.clearInterval(timer)
-  }, [isRecording])
+  }, [isRecording, targetSeconds])
 
     // 録画停止処理
     function stopRecording() {
@@ -453,25 +469,26 @@ function checkRecordingComplete() {
 
   analysisStartedRef.current = true
 
-  // 動画をバックエンドへ送信
-  void uploadVideo(videoBlob)
-    .then((result) => {
-      console.log('動画アップロード成功:', result)
-    })
-    .catch((error) => {
-      console.error('動画アップロード失敗:', error)
-      setRecordingError(
-        error instanceof Error
-          ? error.message
-          : '動画のアップロードに失敗しました。',
-      )
-    })
-
-  // 音声解析・LLM評価を開始
-  void processAudioAndAnalyze(audioBlob)
+  void processRecording(audioBlob, videoBlob)
 }
 
-  async function processAudioAndAnalyze(blob: Blob) {
+  async function processRecording(audio: Blob, video: Blob) {
+    setIsVideoAnalyzing(true)
+    setVideoAnalysisError('')
+    try {
+      const result = await uploadVideo(video)
+      setVideoMetrics(result.video_metrics)
+      await processAudioAndAnalyze(audio, result.video_metrics)
+    } catch (error) {
+      setVideoAnalysisError(
+        error instanceof Error ? error.message : '動画の分析に失敗しました。',
+      )
+    } finally {
+      setIsVideoAnalyzing(false)
+    }
+  }
+
+  async function processAudioAndAnalyze(blob: Blob, metrics: VideoMetrics) {
     let phase: 'transcription' | 'analysis' = 'transcription'
     setIsTranscribing(true)
     setTranscriptionError('')
@@ -486,14 +503,18 @@ function checkRecordingComplete() {
       setIsAnalyzing(true)
       const analysis = await analyzeContent({
         transcript: result.transcript,
+        title: presentationTitle,
         duration_seconds: Math.round(result.duration_seconds),
         voice_metrics: result.voice_metrics,
+        video_metrics: metrics,
       })
       window.sessionStorage.setItem(
         'precoach-analysis-result',
         JSON.stringify({
           transcript: result.transcript,
           voiceMetrics: result.voice_metrics,
+          videoMetrics: analysis.video_metrics,
+          score: analysis.score,
           feedback: analysis.feedback,
           model: analysis.model,
           practiceId: analysis.id,
@@ -513,29 +534,44 @@ function checkRecordingComplete() {
   }
 
   async function handleTranscribe() {
-    if (audioBlob) {
-      await processAudioAndAnalyze(audioBlob)
+    if (audioBlob && videoMetrics) {
+      await processAudioAndAnalyze(audioBlob, videoMetrics)
+    } else if (audioBlob && videoBlobRef.current) {
+      await processRecording(audioBlob, videoBlobRef.current)
     }
   }
 
-  if (isTranscribing || isAnalyzing) {
+  if (isVideoAnalyzing || isTranscribing || isAnalyzing) {
     const isTranscribingNow = isTranscribing
+    const isVideoAnalyzingNow = isVideoAnalyzing
     return (
       <main className="analysis-loading-shell">
         <section className="analysis-loading-card" aria-labelledby="loading-title">
           <div className="analysis-loading-spinner" aria-hidden="true" />
           <h1 id="loading-title">
-            {isTranscribingNow ? '音声を文字起こししています' : 'LLMが評価を生成しています'}
+            {isVideoAnalyzingNow
+              ? '録画動画を分析しています'
+              : isTranscribingNow
+                ? '音声を文字起こししています'
+                : 'LLMが評価を生成しています'}
           </h1>
           <p className="analysis-loading-description">
-            {isTranscribingNow
-              ? '録音した音声を解析しています。'
-              : '文字起こし結果をLLMに送信して評価しています。'}
+            {isVideoAnalyzingNow
+              ? '顔の向きと姿勢ランドマークを確認しています。動画は分析後に削除されます。'
+              : isTranscribingNow
+                ? '録音した音声を解析しています。'
+                : '文字起こしと音声・動画の指標を使ってAIが評価しています。'}
           </p>
           <div
             className="analysis-loading-progress"
             role="progressbar"
-            aria-label={isTranscribingNow ? '文字起こし中' : 'LLM評価生成中'}
+            aria-label={
+              isVideoAnalyzingNow
+                ? '動画分析中'
+                : isTranscribingNow
+                  ? '文字起こし中'
+                  : 'LLM評価生成中'
+            }
           >
             <span />
           </div>
@@ -567,15 +603,16 @@ function checkRecordingComplete() {
 
         <section className="practice-content" aria-labelledby="practice-title">
           <h1 id="practice-title">発表・録画</h1>
+          <p>{presentationTitle}</p>
 
           <div className="recording-status">
             <div className="recording-status-main">
               <span className={`recording-dot${isRecording ? '' : ' is-stopped'}`} aria-hidden="true" />
               <strong>{isRecording ? '録画中' : '録画停止'}</strong>
-              <strong>{formatTime(elapsedSeconds)} / 05:00</strong>
+              <strong>{formatTime(elapsedSeconds)} / {formatTime(targetSeconds)}</strong>
             </div>
             <div className="recording-status-actions">
-              <span>目標 05:00</span>
+              <span>目標 {formatTime(targetSeconds)}</span>
               <a href="/practice-settings">設定を確認する</a>
             </div>
           </div>
@@ -607,12 +644,17 @@ function checkRecordingComplete() {
 
           <p className="practice-note">
             {isRecording
-              ? '録画終了後、音声を文字起こししてLLMで自動評価します。'
-              : '音声の文字起こしとLLM評価を実行しています。'}
+              ? '録画終了後、動画と音声を分析してAI評価に反映します。'
+              : '録画した動画・音声を分析しています。'}
           </p>
           {recordingError && (
             <p className="practice-error" role="alert">
               {recordingError}
+            </p>
+          )}
+          {videoAnalysisError && (
+            <p className="practice-error" role="alert">
+              {videoAnalysisError}
             </p>
           )}
 
@@ -637,9 +679,17 @@ function checkRecordingComplete() {
               className="transcribe-recording-button"
               type="button"
               onClick={() => void handleTranscribe()}
-              disabled={isTranscribing || isAnalyzing}
+              disabled={isVideoAnalyzing || isTranscribing || isAnalyzing}
             >
-              {isTranscribing ? '文字起こし中…' : isAnalyzing ? 'LLMで評価中…' : '再度LLM評価'}
+              {videoAnalysisError
+                ? '動画分析を再試行'
+                : isVideoAnalyzing
+                  ? '動画分析中…'
+                  : isTranscribing
+                    ? '文字起こし中…'
+                    : isAnalyzing
+                      ? 'LLMで評価中…'
+                      : '再度LLM評価'}
             </button>
           )}
           {transcriptionError && (

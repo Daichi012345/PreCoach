@@ -208,7 +208,7 @@ def analyze_video(video_path: str) -> dict:
 
         yaw_valid_count = 0
         pitch_valid_count = 0
-        roll_valid_count = 0ik
+        roll_valid_count = 0
         angle_valid_count = 0
 
         start_time = perf_counter()
@@ -321,23 +321,23 @@ def analyze_video(video_path: str) -> dict:
 
                 if angles is not None:
 
-                if -90 <= angles["yaw"] <= 90:
-                    yaw_values.append(angles["yaw"])
-                    yaw_valid_count += 1
+                    if -90 <= angles["yaw"] <= 90:
+                        yaw_values.append(angles["yaw"])
+                        yaw_valid_count += 1
 
-                if -90 <= angles["pitch"] <= 90:
-                    pitch_values.append(angles["pitch"])
-                    pitch_valid_count += 1
+                    if -90 <= angles["pitch"] <= 90:
+                        pitch_values.append(angles["pitch"])
+                        pitch_valid_count += 1
 
-                if -90 <= angles["roll"] <= 90:
-                    roll_values.append(angles["roll"])
-                    roll_valid_count += 1
+                    if -90 <= angles["roll"] <= 90:
+                        roll_values.append(angles["roll"])
+                        roll_valid_count += 1
 
-                if all(
-                    -90 <= angles[key] <= 90
-                    for key in ("yaw", "pitch", "roll")
-                ):
-                    angle_valid_count += 1
+                    if all(
+                        -90 <= angles[key] <= 90
+                        for key in ("yaw", "pitch", "roll")
+                    ):
+                        angle_valid_count += 1
 
                 if angles is not None:
 
@@ -514,7 +514,10 @@ def analyze_video(video_path: str) -> dict:
             "face_not_detected_count": not_detected_count,
             "direction_percentages": direction_percentages,
             "angle_statistics": angle_statistics,
-            "angle_valid_count": angle_valid_count
+            "angle_valid_count": angle_valid_count,
+            "yaw_valid_count": yaw_valid_count,
+            "pitch_valid_count": pitch_valid_count,
+            "roll_valid_count": roll_valid_count,
         }
 
         return result
