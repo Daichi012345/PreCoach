@@ -1,4 +1,3 @@
-
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -8,6 +7,8 @@ RUN apt-get update \
         libgomp1 \
         libxcb1 \
         libgl1 \
+        libegl1 \
+        libgles2 \
         libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
