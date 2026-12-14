@@ -129,13 +129,16 @@ def estimate_face_angles(face_landmarks, image_width, image_height):
 
     distortion_coefficients = np.zeros((4, 1), dtype=np.float64)
 
-    success, rotation_vector, _ = cv2.solvePnP(
-        model_points,
-        image_points,
-        camera_matrix,
-        distortion_coefficients,
-        flags=cv2.SOLVEPNP_ITERATIVE
-    )
+    try:
+        success, rotation_vector, _ = cv2.solvePnP(
+            model_points,
+            image_points,
+            camera_matrix,
+            distortion_coefficients,
+            flags=cv2.SOLVEPNP_ITERATIVE
+        )
+    except cv2.error:
+        return None
 
     if not success:
         return None
@@ -157,12 +160,10 @@ def analyze_video(video_path: str) -> dict:
 
     # モデルファイルの存在を確認
     if not FACE_MODEL.exists():
-        print(f"顔検出モデルが見つかりません: {FACE_MODEL}")
-        return
+        raise FileNotFoundError(f"顔検出モデルが見つかりません: {FACE_MODEL}")
 
     if not POSE_MODEL.exists():
-        print(f"姿勢検出モデルが見つかりません: {POSE_MODEL}")
-        return
+        raise FileNotFoundError(f"姿勢検出モデルが見つかりません: {POSE_MODEL}")
 
     # 顔検出モデル
     face_options = vision.FaceLandmarkerOptions(
@@ -198,6 +199,8 @@ def analyze_video(video_path: str) -> dict:
 
         direction_counts = Counter()
         not_detected_count = 0
+        pose_detected_count = 0
+        pose_not_detected_count = 0
 
         frame_count = 0
 
@@ -232,7 +235,7 @@ def analyze_video(video_path: str) -> dict:
             "browInnerUp"
         }
 
-        print("カメラを起動しました。")
+        print("動画を開きました。")
         print("顔の向き・角度・表情を分析中です。")
 
     
@@ -241,7 +244,9 @@ def analyze_video(video_path: str) -> dict:
             success, frame = cap.read()
 
             if not success:
-                print("カメラ映像を取得できませんでした。")
+                if frame_count == 0:
+                    cap.release()
+                    raise ValueError("動画からフレームを読み込めませんでした。")
                 break
 
             TEXT_ITEMS.clear()
@@ -421,6 +426,7 @@ def analyze_video(video_path: str) -> dict:
             # =========================
             if pose_result.pose_landmarks:
 
+                pose_detected_count += 1
                 pose_landmarks = pose_result.pose_landmarks[0]
 
                 # 肩・肘・手首・腰
@@ -448,6 +454,8 @@ def analyze_video(video_path: str) -> dict:
                     (255, 0, 0),
                     2
                 )
+            else:
+                pose_not_detected_count += 1
 
             # 処理したフレーム数を加算
             frame_count += 1
@@ -471,24 +479,17 @@ def analyze_video(video_path: str) -> dict:
         # 顔の角度を集計
         angle_statistics = {}
 
-        if yaw_values:
-            angle_statistics = {
-                "yaw": {
-                    "average": round(float(np.mean(yaw_values)), 2),
-                    "max": round(float(np.max(yaw_values)), 2),
-                    "min": round(float(np.min(yaw_values)), 2)
-                },
-                "pitch": {
-                    "average": round(float(np.mean(pitch_values)), 2),
-                    "max": round(float(np.max(pitch_values)), 2),
-                    "min": round(float(np.min(pitch_values)), 2)
-                },
-                "roll": {
-                    "average": round(float(np.mean(roll_values)), 2),
-                    "max": round(float(np.max(roll_values)), 2),
-                    "min": round(float(np.min(roll_values)), 2)
+        for name, values in (
+            ("yaw", yaw_values),
+            ("pitch", pitch_values),
+            ("roll", roll_values),
+        ):
+            if values:
+                angle_statistics[name] = {
+                    "average": round(float(np.mean(values)), 2),
+                    "max": round(float(np.max(values)), 2),
+                    "min": round(float(np.min(values)), 2),
                 }
-            }
 
         # 顔の向きの割合
         direction_percentages = {}
@@ -512,6 +513,14 @@ def analyze_video(video_path: str) -> dict:
             "frame_count": frame_count,
             "face_detected_count": detected_count,
             "face_not_detected_count": not_detected_count,
+            "face_detection_rate_percent": round(
+                detected_count / frame_count * 100 if frame_count else 0.0, 1
+            ),
+            "pose_detected_count": pose_detected_count,
+            "pose_not_detected_count": pose_not_detected_count,
+            "pose_detection_rate_percent": round(
+                pose_detected_count / frame_count * 100 if frame_count else 0.0, 1
+            ),
             "direction_percentages": direction_percentages,
             "angle_statistics": angle_statistics,
             "angle_valid_count": angle_valid_count,
